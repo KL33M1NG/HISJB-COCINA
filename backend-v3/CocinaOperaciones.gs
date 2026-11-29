@@ -84,35 +84,42 @@ function v3EntregaLote_(sesion,p) {
   if(!lock.tryLock(30000))throw Error('Sistema ocupado');
   try{
     var ss=v3Planilla_(),hoja=ss.getSheetByName(V3.pedidos),rows=v3Rows_(hoja);
-    var fecha=v3Hoy_(ss),zona=ss.getSpreadsheetTimeZone(),elegidos=[];
+    var fecha=v3Hoy_(ss),zona=ss.getSpreadsheetTimeZone(),elegidos=[],porId=new Map(),porPersona=new Map();
+    rows.forEach(function(r,i){
+      var id=String(r[0]);if(!porId.has(id))porId.set(id,i);
+      if(v3FechaClave_(r[1],zona)!==fecha||v3Norm_(r[8])==='ANULADO')return;
+      var key=v3PedidoClave_(r[4],r[5],r[2]);if(!porPersona.has(key))porPersona.set(key,[]);porPersona.get(key).push(r);
+    });
+    var turnos=new Set();
     ids.forEach(function(id){
-      var pos=rows.findIndex(function(r){return String(r[0])===id});
-      if(pos<0)throw Error('Pedido inexistente');
+      var pos=porId.get(id);
+      if(pos===undefined)throw Error('Pedido inexistente');
       var r=rows[pos],turno=v3TurnoCanonico_(r[2]);
       if(v3FechaClave_(r[1],zona)!==fecha)throw Error('Solo se pueden entregar pedidos de hoy');
       if(v3Norm_(r[8])!=='PENDIENTE')throw Error('Estado incompatible');
-      v3ExigirAbierto_(ss,[turno]);
+      turnos.add(turno);
       elegidos.push({id:id,pos:pos,row:r,turno:turno});
     });
+    v3ExigirAbierto_(ss,[...turnos]);
     var selectedKeys=new Set();
     elegidos.forEach(function(item){
       var r=item.row,key=v3PedidoClave_(r[4],r[5],r[2]);
       if(selectedKeys.has(key))throw Error('La selección incluye pedidos repetidos');
       selectedKeys.add(key);
-      var iguales=rows.filter(function(other){
-        return v3FechaClave_(other[1],zona)===fecha &&
-          v3Norm_(other[8])!=='ANULADO' &&
-          v3PedidoClave_(other[4],other[5],other[2])===key;
-      });
+      var iguales=porPersona.get(key)||[];
       if(iguales.some(function(other){return v3Norm_(other[8])==='ENTREGADO';}))
         throw Error('Ya existe una entrega de esta persona para esta comida');
       if(iguales.length>1 && String(iguales[0][0])!==item.id)
         throw Error('El pedido seleccionado es un duplicado histórico; no se puede entregar');
     });
     var ahora=new Date();
-    elegidos.forEach(function(item){
-      hoja.getRange(item.pos+2,9,1,2).setValues([['ENTREGADO',ahora]]);
-    });
+    elegidos.sort(function(a,b){return a.pos-b.pos});
+    for(var i=0;i<elegidos.length;){
+      var desde=elegidos[i].pos,fin=i+1;
+      while(fin<elegidos.length&&elegidos[fin].pos===elegidos[fin-1].pos+1)fin++;
+      hoja.getRange(desde+2,9,fin-i,2).setValues(elegidos.slice(i,fin).map(function(){return ['ENTREGADO',ahora]}));
+      i=fin;
+    }
     v3Auditar_(ss,'ENTREGA_LOTE',sesion.servicio,JSON.stringify({ids:ids,cantidad:ids.length}));
     return {status:'success',entregados:ids.length};
   }finally{lock.releaseLock();}

@@ -216,7 +216,7 @@ body[data-theme="dark"] .notice,body[data-theme="dark"] .alerta-publica{backgrou
 <p class="muted" id="historicalHint"></p></div>
 <div class="card" data-panel="menus"><h2>🍽️ Menús publicados</h2><div id="kitchenMenus" class="menu-cards"></div></div>
 <div class="card" data-panel="pedidos"><h2>Pedidos del día</h2><div class="grid">
-<div><label for="filterState">Estado</label><select id="filterState"><option value="TODOS">Todos</option><option value="PENDIENTE">Pendientes</option><option value="ENTREGADO">Entregados</option><option value="NO_ENTREGADO">No entregados</option></select></div>
+<div><label for="filterState">Estado</label><select id="filterState"><option value="PENDIENTE" selected>Pendientes</option><option value="ENTREGADO">Entregados</option><option value="NO_ENTREGADO">No entregados</option><option value="TODOS">Todos</option></select></div>
 </div><div class="metrics"><div class="metric"><b id="total">0</b>Total</div><div class="metric"><b id="pending">0</b>Pendientes</div><div class="metric"><b id="delivered">0</b>Entregados</div></div>
 <button id="refresh" class="secondary">Actualizar pedidos</button>
 <p class="muted" id="turnoState"></p>
@@ -311,7 +311,7 @@ body[data-theme="dark"] .notice,body[data-theme="dark"] .alerta-publica{backgrou
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
-let session=null,roster=[],chosen=new Set(),orders=[],busy=false,chosenOrders=new Set(),turnoEstado=null,bulkPreview=null,closeIntent=null,repairCheck=null,menus={MAÑANA:null,NOCHE:null};
+let session=null,roster=[],chosen=new Set(),chosenDiets=new Map(),orders=[],busy=false,chosenOrders=new Set(),turnoEstado=null,bulkPreview=null,closeIntent=null,repairCheck=null,menus={MAÑANA:null,NOCHE:null};
 
 /* Solo preferencias visuales del navegador; nunca almacenar claves ni datos del personal. */
 const LOOK_KEY='hisjb-v3-apariencia';
@@ -350,7 +350,7 @@ function show(id,yes){$(id).classList.toggle('hide',!yes)}
 function note(id,s,err){const n=$(id);n.textContent=s;n.className='status '+(err?'error':'ok')}
 function rpc(p){return new Promise((res,rej)=>google.script.run.withSuccessHandler(r=>{if(r&&r.status==='error'){const msg=r.message||'Operación rechazada';if(session&&p.token===session.token&&/^(Sesión|Navegador bloqueado)/.test(msg)){logoutLocal();note('accessMsg',msg,true)}rej(Error(msg))}else res(r)}).withFailureHandler(e=>rej(Error(e&&e.message||'No se pudo conectar'))).v3UiCall(p))}
 function navegadorV3(){const key='hisjb-v3-browser-id';try{let id=localStorage.getItem(key);if(!/^[a-f0-9]{48}$/.test(id||'')){const a=new Uint8Array(24);crypto.getRandomValues(a);id=Array.from(a,v=>v.toString(16).padStart(2,'0')).join('');localStorage.setItem(key,id)}return id}catch(e){throw Error('No se pudo identificar el navegador. Permití el almacenamiento del sitio y actualizá la página')}}
-function loading(v){busy=v;$('enter').disabled=v;$('submitPeople').disabled=v||!chosen.size;$('searchPerson').disabled=v;$('selectNone').disabled=v;document.querySelectorAll('#people button,#selectedPeople button').forEach(b=>b.disabled=v);$('submitManual').disabled=v;$('refresh').disabled=v;$('saveMenu').disabled=v;$('saveAlert').disabled=v;['deliverById','deliverSelected','closeTurn','cancelClose','confirmClose','previewClose','diagnoseClose','repairClose','listBackups','makeBackup','searchHistory','previewRoster','savePerson','saveAccount'].forEach(id=>$(id).disabled=v);$('applyRoster').disabled=v||!bulkPreview}
+function loading(v){busy=v;$('enter').disabled=v;$('submitPeople').disabled=v||!chosen.size;$('searchPerson').disabled=v;$('selectNone').disabled=v;document.querySelectorAll('#people button,#selectedPeople button,#selectedPeople select').forEach(b=>b.disabled=v);$('submitManual').disabled=v;$('refresh').disabled=v;$('saveMenu').disabled=v;$('saveAlert').disabled=v;['deliverById','deliverSelected','closeTurn','cancelClose','confirmClose','previewClose','diagnoseClose','repairClose','listBackups','makeBackup','searchHistory','previewRoster','savePerson','saveAccount'].forEach(id=>$(id).disabled=v);$('applyRoster').disabled=v||!bulkPreview}
 let adminData={personas:[],servicios:[]},alertVersion=null,alertFields=[],activeTab='';
 let adminPage=1;
 let accountPreview=[],accountBatch=[];
@@ -362,7 +362,7 @@ function expireSession(){if(session&&Date.now()>=session.expiraEn){const token=s
 function scheduleSessionExpiry(){clearTimeout(sessionTimer);sessionTimer=setTimeout(expireSession,Math.max(0,session.expiraEn-Date.now()))}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)expireSession()});
 function clearAccountBatch(){accountBatch=[];$('bulkAccountText').value='';$('confirmAccountSaved').checked=false;$('applyAccounts').disabled=true;show('bulkAccountSecrets',false)}
-function logoutLocal(){clearRememberedSession();clearAccountBatch();accountPreview=[];$('bulkAccountPreview').replaceChildren();$('prepareAccounts').disabled=true;document.body.dataset.role='';session=null;chosen.clear();chosenOrders.clear();turnoEstado=null;bulkPreview=null;cancelCloseIntent();repairCheck=null;roster=[];orders=[];adminData={personas:[],servicios:[]};adminPage=1;$('adminServiceFilter').replaceChildren(new Option('Elegí un servicio…',''));$('adminSearch').disabled=true;show('adminPagination',false);alertVersion=null;['adminRoster','adminAccountList','adminServices','accountService','bulkRosterStats','orders','people','selectedPeople','securityEntries'].forEach(id=>$(id).replaceChildren());$('searchPerson').value='';$('personalMsg').textContent='';$('chosenCount').textContent='0 seleccionados';show('bulkActions',false);$('blockedCount').textContent='0';$('securityMsg').textContent='';alertFields.forEach(f=>{f.texto.value='';f.activo.checked=false;f.fijo.checked=false;f.fecha.value=''});$('adminAccountForm').reset();$('accountPassword').value='';$('accountPassword').type='password';$('adminPersonForm').reset();$('adminPersonId').value='';$('adminSearch').value='';$('bulkRosterText').value='';$('password').value='';show('workspace',false);show('personalPanel',false);show('managementPanel',false);show('access',true);loadDailyAlert()}
+function logoutLocal(){clearRememberedSession();clearAccountBatch();accountPreview=[];$('bulkAccountPreview').replaceChildren();$('prepareAccounts').disabled=true;document.body.dataset.role='';session=null;chosen.clear();chosenDiets.clear();chosenOrders.clear();turnoEstado=null;bulkPreview=null;cancelCloseIntent();repairCheck=null;roster=[];orders=[];adminData={personas:[],servicios:[]};adminPage=1;$('adminServiceFilter').replaceChildren(new Option('Elegí un servicio…',''));$('adminSearch').disabled=true;show('adminPagination',false);alertVersion=null;['adminRoster','adminAccountList','adminServices','accountService','bulkRosterStats','orders','people','selectedPeople','securityEntries'].forEach(id=>$(id).replaceChildren());$('searchPerson').value='';$('personalMsg').textContent='';$('chosenCount').textContent='0 seleccionados';show('bulkActions',false);$('blockedCount').textContent='0';$('securityMsg').textContent='';alertFields.forEach(f=>{f.texto.value='';f.activo.checked=false;f.fijo.checked=false;f.fecha.value=''});$('adminAccountForm').reset();$('accountPassword').value='';$('accountPassword').type='password';$('adminPersonForm').reset();$('adminPersonId').value='';$('adminSearch').value='';$('bulkRosterText').value='';$('password').value='';show('workspace',false);show('personalPanel',false);show('managementPanel',false);show('access',true);loadDailyAlert()}
 
 function selectManagementTab(key){
  if(key!=='accesos')clearAccountBatch();
@@ -373,6 +373,7 @@ function selectManagementTab(key){
  if(['personal','accesos'].includes(key))loadAdminData();
  if(key==='seguridad')loadSecurity();
  if(key==='categorias')loadManualCategories(true);
+ if(key==='cierre'&&session){refreshTurnStatus().catch(e=>note('closeMsg',e.message,true))}
 }
 function buildManagementTabs(){
  const common=[['resumen','📊 Resumen'],['pedidos','🍽️ Pedidos y entregas'],['menus','📋 Menús'],['historial','📅 Historial']];
@@ -458,6 +459,8 @@ async function refreshSummary(){
     '⚠️ '+v.duplicadosHistoricos+' registros históricos repetidos excluidos de los indicadores.':'Los indicadores no cuentan duplicados históricos.';
  }catch(e){$('historicalHint').textContent='No se pudo actualizar el resumen: '+e.message}
 }
+let summaryTimeout=null;
+function scheduleSummaryRefresh(){clearTimeout(summaryTimeout);const token=session&&session.token;summaryTimeout=setTimeout(()=>{if(session&&session.token===token)refreshSummary()},500)}
 function renderDietBadges(){
  const box=$('dietBadges');box.replaceChildren();
  const totals={};DIETS.forEach(k=>totals[k]=0);
@@ -572,7 +575,7 @@ await openAuthenticatedSession(auth,remember);
 finally{loading(false)}
 });
 async function openAuthenticatedSession(auth,remember){
-session={token:auth.token,rol:auth.rol,servicio:auth.servicio,expiraEn:auth.expiraEn};document.body.dataset.role=session.rol;$('password').value='';
+ session={token:auth.token,rol:auth.rol,servicio:auth.servicio,expiraEn:auth.expiraEn};document.body.dataset.role=session.rol;$('password').value='';$('filterState').value='PENDIENTE';chosenDiets.clear();
 if(!Number.isFinite(auth.expiraEn)||auth.expiraEn<=Date.now())throw Error('Sesión vencida: volver a ingresar');
 scheduleSessionExpiry();
 if(!isPersonal()&&!isManagement())throw Error('Cuenta sin acceso habilitado');
@@ -617,12 +620,13 @@ function mealAddSelection(seleccion,id,rol){
  seleccion.add(id);return true;
 }
 function renderPeople(){
+ for(const id of chosenDiets.keys())if(!chosen.has(id))chosenDiets.delete(id);
  const query=$('searchPerson').value.trim(),list=$('people'),selected=$('selectedPeople');list.replaceChildren();selected.replaceChildren();
  const results=mealPersonSuggestions(roster,query,chosen);
  $('searchPersonHint').textContent=query.length<2?'Escribí al menos 2 letras del apellido.':!results.total?'No hay coincidencias disponibles.':results.total>15?'Mostrando 15 de '+results.total+' coincidencias; escribí más letras.':results.total+' coincidencias. Tocá una persona para seleccionarla.';
  for(const p of results.items){const row=document.createElement('button'),span=document.createElement('span'),name=document.createElement('b'),sub=document.createElement('small');row.type='button';row.className='secondary person-suggestion';row.disabled=busy;name.textContent=p.nombre;sub.textContent='Dieta: '+p.dieta;span.append(name,sub);row.append(span,document.createTextNode('+ Seleccionar'));row.addEventListener('click',()=>{if(!session||busy)return;if(!mealAddSelection(chosen,p.id,session.rol))return note('personalMsg','Máximo 250 personas por solicitud.',true);$('searchPerson').value='';renderPeople();if(session.rol!=='WEB')$('searchPerson').focus()});list.append(row)}
- for(const id of chosen){const p=roster.find(x=>x.id===id);if(!p)continue;const row=document.createElement('div'),details=document.createElement('div'),name=document.createElement('b'),sub=document.createElement('small'),remove=document.createElement('button');row.className='selected-person';name.textContent=p.nombre;sub.textContent='Dieta: '+p.dieta;details.append(name,sub);remove.type='button';remove.className='secondary';remove.textContent='Quitar';remove.setAttribute('aria-label','Quitar '+p.nombre);remove.disabled=busy;remove.addEventListener('click',()=>{if(!busy){chosen.delete(id);renderPeople()}});row.append(details,remove);selected.append(row)}
- $('selectionHint').textContent=session&&session.rol==='WEB'?'Seleccioná una persona. Si elegís otra, reemplazará la selección.':'Podés buscar y agregar varias personas; se conservarán hasta solicitar las viandas.';
+ for(const id of chosen){const p=roster.find(x=>x.id===id);if(!p)continue;const row=document.createElement('div'),details=document.createElement('div'),name=document.createElement('b'),label=document.createElement('label'),diet=document.createElement('select'),remove=document.createElement('button');row.className='selected-person';name.textContent=p.nombre;label.textContent='Dieta solicitada';diet.setAttribute('aria-label','Dieta de '+p.nombre);for(const k of DIETS)diet.append(new Option(LABELS[k],k));const base=String(p.dieta||'GENERAL').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');diet.value=chosenDiets.get(id)||(DIETS.includes(base)?base:'GENERAL');chosenDiets.set(id,diet.value);diet.disabled=busy;diet.addEventListener('change',()=>chosenDiets.set(id,diet.value));label.append(diet);details.append(name,label);remove.type='button';remove.className='secondary';remove.textContent='Quitar';remove.setAttribute('aria-label','Quitar '+p.nombre);remove.disabled=busy;remove.addEventListener('click',()=>{if(!busy){chosen.delete(id);chosenDiets.delete(id);renderPeople()}});row.append(details,remove);selected.append(row)}
+ $('selectionHint').textContent=session&&session.rol==='WEB'?'Seleccioná una persona y elegí su dieta. Si elegís otra, reemplazará la selección.':'Podés buscar varias personas y elegir una dieta para cada una. La elección solo afecta este pedido.';
  if(!chosen.size){const p=document.createElement('p');p.className='muted';p.textContent='Todavía no seleccionaste a nadie.';selected.append(p)}
  $('chosenCount').textContent=chosen.size+' seleccionados';show('bulkActions',chosen.size>0);$('submitPeople').textContent=chosen.size>1?'Solicitar viandas ('+chosen.size+')':'Solicitar vianda';$('submitPeople').disabled=busy||!chosen.size;
 }
@@ -648,10 +652,10 @@ finally{loading(false)}
 });
 $('submitPeople').addEventListener('click',async()=>{
 if(!session||busy||!chosen.size)return;
-const ids=[...chosen],guardia=$('shift').value,turno=$('meal').value;
+const ids=[...chosen],dietas=ids.map(id=>({id,dieta:chosenDiets.get(id)})),guardia=$('shift').value,turno=$('meal').value;
 if(!confirm('¿Registrar '+ids.length+' personas para '+(guardia==='24'?'almuerzo y cena':'la comida elegida')+'?'))return;
 loading(true);note('personalMsg','Registrando...',false);
-try{const r=await rpc({accion:'registrar',token:session.token,ids,guardia,turno});note('personalMsg','Pedidos creados: '+r.creados+' · Ya registrados: '+(r.duplicados||[]).length,false);chosen.clear();$('searchPerson').value='';renderPeople()}
+try{const r=await rpc({accion:'registrar',token:session.token,ids,dietas,guardia,turno});note('personalMsg','Pedidos creados: '+r.creados+' · Ya registrados: '+(r.duplicados||[]).length,false);chosen.clear();$('searchPerson').value='';renderPeople()}
 catch(e){note('personalMsg',e.message,true)}finally{loading(false)}
 });
 async function loadOrders(){
@@ -715,14 +719,14 @@ btn.addEventListener('click',async()=>{
   chosenOrders.delete(order.id);
   note('managementMsg',revertir?'Entrega revertida: '+order.nombre:'Entregado: '+order.nombre,false);
   // Refrescar el resumen sin volver a pedir toda la nómina en cada entrega.
-  refreshSummary();
+  scheduleSummaryRefresh();
  }catch(e){note('managementMsg',e.message,true)}
  finally{loading(false);renderOrders();renderDietBadges()}
 });row.append(btn)}
 list.append(row)
 }
 if(!display.length){const p=document.createElement('p');p.className='muted';p.textContent='No hay pedidos para el filtro seleccionado.';list.append(p)}
-$('managementHint').textContent='Seleccionar todos toma solo los pendientes del servicio y la búsqueda actuales. Los entregados van abajo, con opción de revertir.';
+$('managementHint').textContent='La vista inicial muestra pendientes. Para consultar o revertir entregas, elegí Entregados o Todos en el filtro Estado.';
 }
 
 
@@ -919,9 +923,10 @@ async function sendDeliveries(ids){
  loading(true);note('managementMsg','Validando entregas...',false);
  try{
   const r=await rpc({accion:'entregaLote',token:session.token,ids});
-  await loadOrders();note('managementMsg','Entregadas correctamente: '+r.entregados,false)
+  const entregados=new Set(ids);for(const order of orders)if(entregados.has(order.id))order.estado='ENTREGADO';
+  chosenOrders.clear();scheduleSummaryRefresh();note('managementMsg','Entregadas correctamente: '+r.entregados,false)
  }catch(e){note('managementMsg',e.message,true)}
- finally{loading(false);if(session)renderOrders()}
+ finally{loading(false);if(session){renderOrders();renderDietBadges()}}
 }
 $('deliverById').addEventListener('click',()=>{
  const id=$('orderId').value.trim(),order=orders.find(o=>o.id===id);
@@ -966,8 +971,10 @@ $('repairClose').addEventListener('click',async()=>{
  finally{loading(false)}
 });
 
-$('closeTurn').addEventListener('click',()=>{
+$('closeTurn').addEventListener('click',async()=>{
  if(!canManage()||busy||!turnoEstado||turnoEstado.cierre)return;
+ loading(true);try{await refreshTurnStatus()}catch(e){note('closeMsg',e.message,true);return}finally{loading(false)}
+ if(!canManage()||!turnoEstado||turnoEstado.cierre)return;
  closeIntent={turno:turnoEstado.turno,snapshot:closeSnapshot(turnoEstado),
   total:turnoEstado.resumen.total,pendientes:turnoEstado.resumen.pendientes};
  $('closeConfirmSummary').textContent=(closeIntent.turno==='MAÑANA'?'Almuerzo':'Cena')+

@@ -24,13 +24,13 @@ for(const name of ['pruebasManualSoloLecturaV3','pruebasMenusSoloLecturaV3','pru
 {
  const saved=Object.fromEntries(['v3Planilla_','v3Rows_','v3Hoy_','v3ExigirAbierto_','v3Auditar_','v3CierreHoja_','SpreadsheetApp'].map(k=>[k,context[k]]));
  const hoy='2026-11-26',rows=[['A',hoy,'MAÑANA','P1','Persona Uno','ENFERMERIA','12','GENERAL','PENDIENTE'],['B',hoy,'MAÑANA','P2','Persona Dos','LABORATORIO','12','GENERAL','PENDIENTE']],audit=[];
- const hoja={getRange:(r,c)=>({setValue:v=>{rows[r-2][c-1]=v},setValues:v=>{v[0].forEach((x,i)=>rows[r-2][c-1+i]=x)}})};
+ let escrituras=0;const hoja={getRange:(r,c)=>({setValue:v=>{rows[r-2][c-1]=v},setValues:v=>{escrituras++;v.forEach((fila,j)=>fila.forEach((x,i)=>rows[r-2+j][c-1+i]=x))}})};
  context.v3Planilla_=()=>({getSheetByName:()=>hoja,getSpreadsheetTimeZone:()=> 'America/Argentina/Buenos_Aires'});context.v3Rows_=()=>rows;context.v3Hoy_=()=>hoy;context.v3ExigirAbierto_=()=>{};context.v3Auditar_=(ss,a,s,d)=>audit.push([a,s]);
  const nutri={rol:'NUTRICION',servicio:'NUTRICION'};
- assert.equal(context.v3Entrega_(nutri,{id:'A'}).estado,'ENTREGADO');assert.equal(rows[0][8],'ENTREGADO');
+ assert.equal(context.v3Entrega_(nutri,{id:'A'}).estado,'ENTREGADO');assert.equal(rows[0][8],'ENTREGADO');assert.equal(escrituras,1);
  assert.throws(()=>context.v3Entrega_(nutri,{id:'A'}),/Estado incompatible/);
  assert.equal(context.v3Entrega_(nutri,{id:'A',revertir:true}).estado,'PENDIENTE');
- assert.equal(context.v3EntregaLote_(nutri,{ids:['A','B']}).entregados,2);assert.equal(rows[1][8],'ENTREGADO');
+ const antes=escrituras;assert.equal(context.v3EntregaLote_(nutri,{ids:['A','B']}).entregados,2);assert.equal(rows[1][8],'ENTREGADO');assert.equal(escrituras-antes,1);
  assert.deepEqual(audit,[['ENTREGAR','NUTRICION'],['REVERTIR','NUTRICION'],['ENTREGA_LOTE','NUTRICION']]);
  assert.throws(()=>context.v3CerrarTurno_(nutri,{turno:'MAÑANA'}),/Confirmación de cierre incorrecta/);
  const cierres=[];context.v3CierreHoja_=()=>({appendRow:r=>cierres.push(r)});context.SpreadsheetApp={flush:()=>{}};
@@ -45,6 +45,19 @@ for(const name of ['pruebasManualSoloLecturaV3','pruebasMenusSoloLecturaV3','pru
  console.log('OK: Nutrición entrega individual, reversión, lote y cierre confirmado, con auditoría y bloqueo posterior (simulados).');
 }
 // Catálogo editable, con almacenamiento y auditoría ficticios (sin Google).
+{
+ const saved=Object.fromEntries(['v3Planilla_','v3Rows_','v3Hoy_','v3ExigirAbierto_','v3PedidosHoy_','v3Auditar_'].map(k=>[k,context[k]]));
+ const personal={},nomina=[['P1','Persona Uno','ENFERMERIA','GENERAL','SI'],['P2','Persona Dos','ENFERMERIA','GENERAL','SI']];let escritos=[];
+ const pedidos={getLastRow:()=>1,getRange:()=>({setValues:v=>{escritos=v}})};
+ context.v3Planilla_=()=>({getSheetByName:n=>n==='Personal_V3'?personal:pedidos});context.v3Rows_=h=>h===personal?nomina:[];context.v3Hoy_=()=> '2026-11-29';context.v3ExigirAbierto_=()=>{};context.v3PedidosHoy_=()=>[];context.v3Auditar_=()=>{};
+ const sup={rol:'SUPERVISOR',servicio:'ENFERMERIA'},p={ids:['P1','P2'],guardia:'24',turno:'MAÑANA',dietas:[{id:'P1',dieta:'CELIACA'},{id:'P2',dieta:'GASTRICA'}]};
+ assert.equal(context.v3Registrar_(sup,p).creados,4);assert.deepEqual(Array.from(escritos,r=>r[7]),['CELIACA','CELIACA','GASTRICA','GASTRICA']);assert.equal(nomina[0][3],'GENERAL');
+ assert.throws(()=>context.v3Registrar_(sup,{...p,dietas:[{id:'P1',dieta:'INVALIDA'},{id:'P2',dieta:'GENERAL'}]}),/Dieta inválida/);
+ assert.throws(()=>context.v3Registrar_(sup,{...p,dietas:[{id:'P1',dieta:'GENERAL'}]}),/Dieta inválida/);
+ assert.throws(()=>context.v3Registrar_({rol:'WEB',servicio:'OTRO'},{ids:['P1'],dietas:[{id:'P1',dieta:'GENERAL'}]}),/otro servicio/);
+ assert.equal(context.v3Registrar_({rol:'WEB',servicio:'ENFERMERIA'},{ids:['P1'],dietas:[{id:'P1',dieta:'VEGETARIANA'}]}).creados,1);assert.equal(escritos[0][7],'VEGETARIANA');
+ Object.assign(context,saved);console.log('OK: dieta por pedido, guardia doble y validación por servicio, sin modificar nómina.');
+}
 {
  const oldProps=context.PropertiesService,oldAudit=context.v3Auditar_,oldPlan=context.v3Planilla_;
  const categories=new Map(),audit=[];

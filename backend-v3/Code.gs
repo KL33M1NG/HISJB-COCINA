@@ -272,6 +272,15 @@ function v3Registrar_(sesion,p) {
   if (!['WEB','SUPERVISOR','ADMIN'].includes(sesion.rol)) throw Error('Permiso insuficiente');
   if (!Array.isArray(p.ids) || !p.ids.length || p.ids.length>250) throw Error('Selección inválida');
   if (sesion.rol==='WEB' && p.ids.length!==1) throw Error('WEB admite un registro por operación');
+  var ids=[...new Set(p.ids.map(function(v){return String(v).trim();}))];
+  var dietas=new Map();
+  if(p.dietas!==undefined){
+    if(!Array.isArray(p.dietas)||p.dietas.length!==ids.length)throw Error('Dieta inválida');
+    p.dietas.forEach(function(d){
+      if(!d||typeof d.id!=='string'||!ids.includes(d.id)||dietas.has(d.id)||!['GENERAL','HIPOSODICA','DIABETICA','CELIACA','GASTRICA','ASTRINGENTE','VEGETARIANA'].includes(d.dieta))throw Error('Dieta inválida');
+      dietas.set(d.id,d.dieta);
+    });
+  }
   var timing=v3Turnos_(p.guardia,p.turno);
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw Error('Sistema ocupado, reintentar');
@@ -284,7 +293,6 @@ function v3Registrar_(sesion,p) {
       existentes.add('ID|'+String(r[3]).trim()+'|'+v3Norm_(r[2]));
       existentes.add('NOMBRE|'+v3PedidoClave_(r[4],r[5],r[2]));
     });
-    var ids=[...new Set(p.ids.map(function(v){return String(v).trim();}))];
     var insertar=[],repetidos=[],lote=Utilities.getUuid(),hoy=v3Hoy_(ss);
     ids.forEach(function(id){
       var r=roster.get(id);
@@ -294,7 +302,7 @@ function v3Registrar_(sesion,p) {
         var porId='ID|'+id+'|'+v3Norm_(t), porNombre='NOMBRE|'+v3PedidoClave_(r[1],r[2],t);
         if(existentes.has(porId)||existentes.has(porNombre)){repetidos.push({id:id,turno:t});return;}
         existentes.add(porId);existentes.add(porNombre);
-        insertar.push([Utilities.getUuid(),hoy,t,id,String(r[1]),String(r[2]),timing.guardia,String(r[3]||'GENERAL'),'PENDIENTE','',sesion.rol==='WEB'?'WEB':'SUPERVISOR',lote]);
+        insertar.push([Utilities.getUuid(),hoy,t,id,String(r[1]),String(r[2]),timing.guardia,dietas.get(id)||String(r[3]||'GENERAL'),'PENDIENTE','',sesion.rol==='WEB'?'WEB':'SUPERVISOR',lote]);
       });
     });
     if(insertar.length) pedidos.getRange(pedidos.getLastRow()+1,1,insertar.length,12).setValues(insertar);
@@ -420,9 +428,9 @@ function v3Entrega_(sesion,p) {
       if (estado!==(revertir?'ENTREGADO':'PENDIENTE')) throw Error('Estado incompatible');
       if(!revertir){
         var objetivo=rows[i],key=v3PedidoClave_(objetivo[4],objetivo[5],objetivo[2]);
-        var fecha=v3FechaClave_(objetivo[1],ss.getSpreadsheetTimeZone());
+        var zona=ss.getSpreadsheetTimeZone(),fecha=v3FechaClave_(objetivo[1],zona);
         var iguales=rows.filter(function(r){
-          return v3FechaClave_(r[1],ss.getSpreadsheetTimeZone())===fecha &&
+          return v3FechaClave_(r[1],zona)===fecha &&
             v3Norm_(r[8])!=='ANULADO' && v3PedidoClave_(r[4],r[5],r[2])===key;
         });
         if(iguales.some(function(r){return v3Norm_(r[8])==='ENTREGADO';}))
@@ -430,8 +438,7 @@ function v3Entrega_(sesion,p) {
         if(iguales.length>1 && String(iguales[0][0])!==id)
           throw Error('El pedido seleccionado es un duplicado histórico; no se puede entregar');
       }
-      s.getRange(i+2,9).setValue(revertir?'PENDIENTE':'ENTREGADO');
-      s.getRange(i+2,10).setValue(revertir?'':new Date());
+      s.getRange(i+2,9,1,2).setValues([[revertir?'PENDIENTE':'ENTREGADO',revertir?'':new Date()]]);
       v3Auditar_(ss,revertir?'REVERTIR':'ENTREGAR',sesion.servicio,id);
       return {status:'success',id:id,estado:revertir?'PENDIENTE':'ENTREGADO'};
     }
